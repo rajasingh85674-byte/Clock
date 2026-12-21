@@ -1,0 +1,207 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_NDK_HOME: /home/runner/.buildozer/android/platform/android-ndk-r25b
+      ANDROID_NDK: /home/runner/.buildozer/android/platform/android-ndk-r25b
+      BUILDOZER_WARN_ON_ROOT: "0"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Buildozer and Android SDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            /usr/local/lib/android/sdk
+          key: buildozer-v9-sdk33-ndk25b-py311-${{ hashFiles('buildozer.spec') }}
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git zip unzip openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev lld clang
+
+      - name: Install Python dependencies
+        run: |
+          python3 -m pip install --upgrade pip "wheel<0.45" "setuptools<75" "cython==0.29.36" buildozer
+
+      - name: Install Android SDK
+        run: |
+          set -e
+          SDK=/usr/local/lib/android/sdk
+          sudo mkdir -p "$SDK"
+          sudo chown -R "$USER":"$USER" /usr/local/lib/android
+          if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+            wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O /tmp/cmdline-tools.zip
+            rm -rf /tmp/cmdline-extract
+            mkdir -p /tmp/cmdline-extract "$SDK/cmdline-tools"
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-extract
+            rm -rf "$SDK/cmdline-tools/latest"
+            mv /tmp/cmdline-extract/cmdline-tools "$SDK/cmdline-tools/latest"
+          fi
+          SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --sdk_root="$SDK" --licenses > /dev/null || true
+          "$SDKM" --sdk_root="$SDK" "platforms;android-33" "build-tools;34.0.0"
+          mkdir -p "$HOME/.buildozer/android/platform"
+          rm -rf "$HOME/.buildozer/android/platform/android-sdk"
+          ln -s "$SDK" "$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$SDK/tools/bin"
+          ln -sf "$SDK/cmdline-tools/latest/bin/sdkmanager" "$SDK/tools/bin/sdkmanager"
+
+      - name: Install host clang wrappers
+        run: |
+          set -e
+          WRAP="$HOME/clang-wrap"
+          mkdir -p "$WRAP"
+          for name in clang clang++ clang-14; do
+            src="/usr/bin/$name"
+            [ -e "$src" ] || continue
+            real="$(readlink -f "$src")"
+            printf '%s\n' '#!/bin/bash' '# clang-wrap' 'for a in "$@"; do' '  if [ "$a" = "-print-multi-os-directory" ]; then echo "."; exit 0; fi' 'done' "exec -a \"\$0\" \"$real\" \"\$@\"" > "$WRAP/$name"
+            chmod +x "$WRAP/$name"
+          done
+          echo "$WRAP" >> "$GITHUB_PATH"
+
+      - name: Build debug APK
+        run: |
+          set +e
+          export PATH="$HOME/clang-wrap:$PATH"
+          LOG=/tmp/buildozer.log
+
+          # Wrap clang, clang++ and target-prefixed clang/clang++ in one NDK bin dir
+          wrap_dir() {
+            local bindir="$1" f real i
+            local files=() reals=()
+            for f in "$bindir"/clang "$bindir"/clang++ "$bindir"/*-clang "$bindir"/*-clang++; do
+              if [ -L "$f" ]; then
+                real="$(readlink -f "$f")"
+                if [ -f "$real" ]; then
+                  files+=("$f")
+                  reals+=("$real")
+                fi
+              elif [ -f "$f" ]; then
+                if head -c 200 "$f" 2>/dev/null | grep -qa 'clang-wrap'; then
+                  continue
+                fi
+                files+=("$f")
+                reals+=("")
+              fi
+            done
+            for i in "${!files[@]}"; do
+              f="${files[$i]}"
+              real="${reals[$i]}"
+              if [ -z "$real" ]; then
+                mv "$f" "$f.orig"
+                real="$f.orig"
+              else
+                rm -f "$f"
+              fi
+              printf '%s\n' '#!/bin/bash' '# clang-wrap' 'for a in "$@"; do' '  if [ "$a" = "-print-multi-os-directory" ]; then echo "."; exit 0; fi' 'done' "exec -a \"\$0\" \"$real\" \"\$@\"" > "$f"
+              chmod +x "$f"
+            done
+          }
+
+          # Wrap Buildozer's NDK (r25b) and the runner's preinstalled NDKs (27.x)
+          wrap_ndk() {
+            local bindir
+            for bindir in "$HOME"/.buildozer/android/platform/android-ndk-r*/toolchains/llvm/prebuilt/linux-x86_64/bin /usr/local/lib/android/sdk/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin; do
+              if [ -d "$bindir" ]; then
+                wrap_dir "$bindir"
+              fi
+            done
+          }
+
+          # Guarded patch: only touches libthorsvg/__init__.py once it exists
+          patch_thorsvg() {
+            local root tf
+            for root in "$HOME/.buildozer" "$PWD/.buildozer"; do
+              if [ -d "$root" ]; then
+                find "$root" -type f -path "*libthorsvg*" -name "__init__.py" 2>/dev/null | while read -r tf; do
+                  if grep -q 'glob(pattern)\[0\]' "$tf" 2>/dev/null; then
+                    sed -i 's/glob(pattern)\[0\]/(glob(pattern) or [""])[0]/g' "$tf"
+                  fi
+                done
+              fi
+            done
+          }
+
+          wrap_ndk
+          patch_thorsvg
+
+          : > "$LOG"
+
+          buildozer -v android debug > "$LOG" 2>&1 &
+          BUILD_PID=$!
+
+          (
+            while kill -0 "$BUILD_PID" 2>/dev/null; do
+              wrap_ndk
+              patch_thorsvg
+              sleep 1
+            done
+          ) &
+          WATCH_PID=$!
+
+          tail -n +1 -f "$LOG" &
+          TAIL_PID=$!
+
+          wait "$BUILD_PID"
+          STATUS=$?
+
+          sleep 2
+          kill "$WATCH_PID" 2>/dev/null
+          kill "$TAIL_PID" 2>/dev/null
+
+          if [ "$STATUS" -ne 0 ]; then
+            FILTER='PatternGrammar|lib2to3|^ENVIRONMENT:|^[[:space:]]+[A-Za-z_][A-Za-z0-9_]* = '
+            echo ""
+            echo "================ BUILD FAILED (exit code $STATUS) ================"
+            FIRST="$(grep -n -m1 -E 'Traceback|IndexError|clang.*error:|unsupported option|Command failed' "$LOG" | cut -d: -f1)"
+            if [ -n "$FIRST" ]; then
+              START=$((FIRST - 80))
+              if [ "$START" -lt 1 ]; then START=1; fi
+              END=$((FIRST + 25))
+              echo "---------- Lines around the first failure (line $FIRST) ----------"
+              sed -n "${START},${END}p" "$LOG" | grep -v -E "$FILTER"
+            fi
+            echo "---------- Error summary ----------"
+            grep -E "Command failed|error:|Error:|FAILED|IndexError|undefined reference" "$LOG" | grep -v -E "$FILTER" | tail -n 40
+            exit "$STATUS"
+          fi
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: clock-apk
+          path: bin/*.apk
+          if-no-files-found: error
