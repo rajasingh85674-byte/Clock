@@ -15,11 +15,20 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Cache Buildozer & Android SDK/NDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            /usr/local/lib/android/sdk
+          key: buildozer-sdk33-ndk25b-py311-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            buildozer-sdk33-ndk25b-py311-
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
-          pip install --upgrade pip wheel setuptools cython==0.29.33 buildozer
+          pip install --upgrade pip "wheel<0.45" "setuptools<75" "cython==0.29.36" buildozer
       - name: Prepare Android SDK and cmdline-tools
         run: |
           SDK=/usr/local/lib/android/sdk
@@ -42,10 +51,10 @@ jobs:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: |
-          rm -rf .buildozer ~/.buildozer/android/platform/build-*
           buildozer android debug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: clock-apk
           path: bin/*.apk
+          if-no-files-found: error
