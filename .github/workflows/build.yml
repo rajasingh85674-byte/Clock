@@ -20,12 +20,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
           pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer
-      - name: Pre-install Android SDK packages
+      - name: Link runner Android SDK
         run: |
-          mkdir -p ~/.buildozer/android/platform/android-sdk
-          yes | sdkmanager --sdk_root=$HOME/.buildozer/android/platform/android-sdk --licenses || true
-          yes | sdkmanager --sdk_root=$HOME/.buildozer/android/platform/android-sdk "platform-tools" "platforms;android-33" "build-tools;34.0.0"
+          mkdir -p ~/.buildozer/android/platform
+          rm -rf ~/.buildozer/android/platform/android-sdk
+          ln -s /usr/local/lib/android/sdk ~/.buildozer/android/platform/android-sdk
+          ls -la ~/.buildozer/android/platform/android-sdk/build-tools || true
+          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/usr/local/lib/android/sdk --licenses || true
+          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/usr/local/lib/android/sdk "platforms;android-33" "build-tools;34.0.0" || true
       - name: Build APK
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: yes | buildozer android debug
       - name: Upload APK
         uses: actions/upload-artifact@v4
