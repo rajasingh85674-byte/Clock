@@ -35,6 +35,8 @@ jobs:
           mkdir -p ~/.buildozer/android/platform
           rm -rf ~/.buildozer/android/platform/android-sdk
           ln -s "$SDK" ~/.buildozer/android/platform/android-sdk
+          mkdir -p "$SDK/tools/bin"
+          ln -sf "$SDK/cmdline-tools/latest/bin/sdkmanager" "$SDK/tools/bin/sdkmanager"
       - name: Build APK
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
