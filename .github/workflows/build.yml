@@ -21,9 +21,9 @@ jobs:
           path: |
             ~/.buildozer
             /usr/local/lib/android/sdk
-          key: buildozer-v2-sdk33-ndk25b-py311-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-v3-sdk33-ndk25b-py311-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-v2-sdk33-ndk25b-py311-
+            buildozer-v3-sdk33-ndk25b-py311-
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -71,8 +71,16 @@ jobs:
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+          ANDROID_NDK_HOME: /home/runner/.buildozer/android/platform/android-ndk-r25b
         run: |
+          set +e
           buildozer android debug
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            echo "=== LAST BUILD LOGS ==="
+            find "$HOME/.buildozer" -name "*.txt" -o -name "*.log" 2>/dev/null | xargs -r ls -t | head -n 3 | xargs -r tail -n 80
+            exit $rc
+          fi
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
