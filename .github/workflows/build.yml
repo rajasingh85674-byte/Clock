@@ -21,9 +21,9 @@ jobs:
           path: |
             ~/.buildozer
             /usr/local/lib/android/sdk
-          key: buildozer-sdk33-ndk25b-py311-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-v2-sdk33-ndk25b-py311-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-sdk33-ndk25b-py311-
+            buildozer-v2-sdk33-ndk25b-py311-
       - name: Install dependencies
         run: |
           sudo apt-get update
