@@ -43,6 +43,15 @@ jobs:
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: |
           rm -rf .buildozer ~/.buildozer/android/platform/build-*
+          P4A_DIR=$(python3 - << 'PY'
+import glob, os
+p = glob.glob(os.path.expanduser("~/.buildozer/android/platform/python-for-android*"))
+print(p[0] if p else "")
+PY
+)
+          if [ -n "$P4A_DIR" ] && [ -f "$P4A_DIR/pythonforandroid/recipes/python3/__init__.py" ]; then
+            sed -i 's/version = .*/version = "3.11.6"/' "$P4A_DIR/pythonforandroid/recipes/python3/__init__.py" || true
+          fi
           buildozer android debug
       - name: Upload APK
         uses: actions/upload-artifact@v4
