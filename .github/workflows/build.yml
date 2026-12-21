@@ -46,47 +46,29 @@ jobs:
           ln -s "$SDK" ~/.buildozer/android/platform/android-sdk
           mkdir -p "$SDK/tools/bin"
           ln -sf "$SDK/cmdline-tools/latest/bin/sdkmanager" "$SDK/tools/bin/sdkmanager"
-      - name: Bypass libthorsvg IndexError via sitecustomize
+      - name: Patch p4a libthorsvg before build
         run: |
-          mkdir -p /tmp/p4ahook
-          cat << 'PY' > /tmp/p4ahook/sitecustomize.py
-import os, glob
-
-def _patch_all():
-    roots = [
-        os.path.expanduser("~/.buildozer"),
-        "/home/runner/.buildozer",
-        "/home/runner/work",
-    ]
-    for r in roots:
-        if not os.path.isdir(r):
-            continue
-        for dirpath, _, filenames in os.walk(r):
-            if os.path.basename(dirpath) == "libthorsvg" and "__init__.py" in filenames:
-                fp = os.path.join(dirpath, "__init__.py")
-                try:
-                    txt = open(fp, "r", encoding="utf-8", errors="ignore").read()
-                    if "clang_lib_dir = glob(" in txt and "_p4a_safe_glob" not in txt:
-                        lines = txt.splitlines()
-                        out = []
-                        for ln in lines:
-                            if "clang_lib_dir = glob(" in ln:
-                                indent = ln[:len(ln) - len(ln.lstrip())]
-                                expr = ln.split("=", 1)[1].strip()
-                                out.append(f"{indent}_m = {expr}")
-                                out.append(f"{indent}clang_lib_dir = _m[0] if _m else ''")
-                            else:
-                                out.append(ln)
-                        open(fp, "w", encoding="utf-8").write("\n".join(out) + "\n")
-                except Exception:
-                    pass
-
-_patch_all()
-PY
-          echo "/tmp/p4ahook" >> "$(python3 -c 'import site, os; print(os.path.join(site.getsitepackages()[0], "p4ahook.pth"))')"
+          python3 - << 'PY'
+          import glob, os
+          roots = [os.path.expanduser("~/.buildozer"), "/home/runner/.buildozer", "/home/runner/work"]
+          for r in roots:
+              for fp in glob.glob(os.path.join(r, "**/recipes/libthorsvg/__init__.py"), recursive=True):
+                  txt = open(fp, "r", encoding="utf-8", errors="ignore").read()
+                  if "clang_lib_dir = glob(" in txt:
+                      lines, out = txt.splitlines(), []
+                      for ln in lines:
+                          if "clang_lib_dir = glob(" in ln:
+                              ind = ln[:len(ln) - len(ln.lstrip())]
+                              expr = ln.split("=", 1)[1].strip()
+                              out.append(f"{ind}_m = {expr}")
+                              out.append(f"{ind}clang_lib_dir = _m[0] if _m else ''")
+                          else:
+                              out.append(ln)
+                      open(fp, "w", encoding="utf-8").write("\n".join(out) + "\n")
+                      print("PATCHED:", fp)
+          PY
       - name: Build APK
         env:
-          PYTHONPATH: /tmp/p4ahook
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: |
