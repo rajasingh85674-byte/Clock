@@ -46,6 +46,18 @@ jobs:
           ln -s "$SDK" ~/.buildozer/android/platform/android-sdk
           mkdir -p "$SDK/tools/bin"
           ln -sf "$SDK/cmdline-tools/latest/bin/sdkmanager" "$SDK/tools/bin/sdkmanager"
+      - name: Patch p4a libthorsvg glob if present
+        run: |
+          python3 - << 'PY'
+          import glob
+          for path in glob.glob("/home/runner/.buildozer/android/platform/python-for-android/pythonforandroid/recipes/libthorsvg/__init__.py"):
+              data = open(path, "r", encoding="utf-8", errors="ignore").read()
+              old = "clang_lib_dir = glob(pattern)[0]"
+              new = "matches = glob(pattern)\n        clang_lib_dir = matches[0] if matches else ''"
+              if old in data:
+                  open(path, "w", encoding="utf-8").write(data.replace(old, new))
+                  print("Patched:", path)
+          PY
       - name: Build APK
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
