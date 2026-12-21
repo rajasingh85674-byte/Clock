@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: "3.11"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -42,7 +42,7 @@ jobs:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: |
-          rm -rf .buildozer/android/platform/build-arm64-v8a
+          rm -rf .buildozer ~/.buildozer/android/platform/build-*
           buildozer android debug
       - name: Upload APK
         uses: actions/upload-artifact@v4
